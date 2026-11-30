@@ -1,76 +1,123 @@
-# OpenPaper
+<h1 align="center">OpenPaper</h1>
 
-学术论文全文获取工具，支持 100+ 中国高校。通过 MCP 协议接入 AI Agent，用自然语言搜索和获取论文。
+<p align="center"><b>让 AI Agent 在后台用你学校的订阅下载论文全文：无头、自动登录、自动过 Cloudflare。</b></p>
 
-## 来源与致谢
+<p align="center">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-green.svg" alt="MIT"></a>
+  <a href="pyproject.toml"><img src="https://img.shields.io/badge/python-%3E%3D3.10-blue.svg" alt="Python >=3.10"></a>
+  <img src="https://img.shields.io/badge/MCP-compatible-blue.svg" alt="MCP">
+  <img src="https://img.shields.io/badge/headless-100%25-black.svg" alt="headless">
+</p>
 
-OpenPaper 派生自以下开源项目，在其基础上重写和扩展：
+<p align="center"><a href="#中文">中文</a> | <a href="#english">English</a></p>
 
-- **[Rimagination/vpnsci](https://github.com/Rimagination/vpnsci)**（现名 instsci，MIT）：本项目的直接上游，提供多校 WebVPN、EZproxy、EasyConnect、aTrust 接入，以及 MCP 和 CLI 框架。
-- **[Snowflyt/openenlink](https://github.com/Snowflyt/openenlink)**（AGPL-3.0）：易安联（EnLink）隧道的开源客户端。OpenPaper 只把它作为外部进程调用，不包含它的代码；需要的 `connect` 子命令补丁在 [IoriAkatsuki/openenlink](https://github.com/IoriAkatsuki/openenlink/tree/njupt)。
-- **[CloakHQ/cloakbrowser](https://github.com/CloakHQ/cloakbrowser)**：反检测 Chromium，用于无头登录和过 Cloudflare。
-- **[FlareSolverr](https://github.com/FlareSolverr/FlareSolverr)**：Cloudflare 挑战求解服务（可选）。
+## 中文
 
-相对上游新增：易安联全隧道（学校出口 IP）、钥匙环自动续期登录、CARSI 机构登录、FlareSolverr 兜底，以及 Wiley、IEEE、Elsevier（自动通过 Turnstile）的无头 PDF 下载，均以南京邮电大学实测。
+对 Claude Code、Codex、Antigravity、Cursor 等 Agent 说一句「帮我下这篇论文 DOI: 10.1016/...」，OpenPaper 会先找开放获取版本；找不到时，用学校的订阅在后台下载 PDF 并抽出正文，返回给 Agent。整个过程不弹窗，也不需要你点验证码。
 
-从 vpnsci 升级：首次运行会自动把 `~/.vpnsci` 迁移到 `~/.openpaper`，钥匙环里已保存的账号也会自动沿用，不需要重新登录。
+### 为什么选 OpenPaper
 
-**获取原理**：
-1. 先找免费来源（Unpaywall、arXiv）
-2. 找不到则通过学校代理访问机构订阅资源（支持 WebVPN、EZproxy、EasyConnect、aTrust 四种方式）
-3. 都不行则返回元数据（标题、摘要、引用数）
+| | OpenPaper | 一般的论文下载工具 |
+|---|---|---|
+| 登录 | 账号存在系统钥匙环，会话过期时**无头自动续期** | 弹出浏览器让你手动登录 |
+| Cloudflare / Turnstile | 学校出口 IP + 真浏览器指纹，**自动点击 Turnstile** | 卡在「请验证您是真人」 |
+| Elsevier / ScienceDirect | 走学校订阅直接下 PDF，**不需要 API key** | 要申请 Elsevier API key，或者放弃 |
+| 易安联（EnLink）学校 | 内置全隧道（学校出口 IP） | WebVPN 反代，经常被 CF 拦 |
+| 运行方式 | MCP 在后台跑，适合 Agent 批量调用 | 需要人一直守着 |
 
-## 使用方式
+南京邮电大学实测（2026-11）：
 
-### 通过 AI Agent（推荐）
+| 出版商 | 结果 |
+|---|---|
+| IEEE Xplore | ✅ PDF |
+| Wiley | ✅ PDF（隧道或 CARSI） |
+| Elsevier / ScienceDirect | ✅ PDF（冷启动 15–60 秒） |
+| Nature / Springer | ✅ PDF |
+| ACS | ⚠️ 时好时坏，开放获取的可以 |
+| Taylor & Francis | ❌ 只有摘要（学校未订阅） |
+| RSC | ❌ id.rsc.org 无法访问 |
 
-openpaper 通过 [MCP](https://modelcontextprotocol.io/) 协议接入 AI Agent，直接用自然语言交互即可。
+其他学校走 WebVPN、EZproxy、EasyConnect、aTrust，内置 100+ 高校配置；没实测过的，欢迎提 issue 反馈结果。
 
-**安装**：
+### 一句话安装
 
-对你的 AI Agent 说：
+对你的 Agent 说：
 
-> 帮我安装这个 MCP 包：https://github.com/IoriAkatsuki/openpaper
+```text
+帮我安装这个 MCP：https://github.com/IoriAkatsuki/openpaper
+```
 
-**使用示例**：
-
-> 帮我搜几篇钙钛矿太阳能电池的最新论文
-
-> 这篇论文的全文是什么？DOI: 10.1038/s41566-024-01234-5
-
-> 帮我找 2023 年以后关于有机光伏的高引论文，下载 PDF
-
-首次使用时 Agent 会询问你的学校，告诉它即可自动配置。
-
-### 通过命令行
+### 手动安装
 
 ```bash
-# 安装
-pip install git+https://github.com/IoriAkatsuki/openpaper
+uv tool install git+https://github.com/IoriAkatsuki/openpaper.git
+# 或
+pipx install git+https://github.com/IoriAkatsuki/openpaper.git
 
-# 配置学校
 openpaper config-cmd --school 你的学校
+openpaper save-credentials        # 账号密码存入钥匙环，之后自动续期
+```
 
-# 搜索论文
+接入 MCP：
+
+```bash
+# Claude Code
+claude mcp add openpaper -s user -- openpaper-mcp
+```
+
+```toml
+# Codex: ~/.codex/config.toml
+[mcp_servers.openpaper]
+command = "openpaper-mcp"
+```
+
+```json
+// Antigravity / Cursor 等: mcp_config.json
+{ "mcpServers": { "openpaper": { "command": "openpaper-mcp", "args": [] } } }
+```
+
+易安联学校建议再开隧道（见下文[易安联隧道](#易安联隧道enlink-全隧道)），Elsevier 和 Wiley 都靠它。
+
+### MCP 工具
+
+| 工具 | 作用 |
+|---|---|
+| `fetch_paper` | 按 DOI 或 URL 获取全文（Markdown/文本），同时保存 PDF |
+| `search_papers` | 按关键词搜索论文，可限年份 |
+| `get_paper_metadata` | 获取标题、作者、摘要、引用数 |
+| `configure_school` | 设置学校（首次使用时 Agent 会问你） |
+
+示例：
+
+> 帮我找 2023 年以后钙钛矿太阳能电池的高引论文，把前 5 篇的 PDF 都下下来
+
+### 命令行
+
+```bash
 openpaper search "perovskite solar cells"
-
-# 获取论文全文
-openpaper fetch "10.1038/s41566-024-01234-5"
-
-# 批量获取
+openpaper fetch 10.1016/j.joule.2018.10.010
 openpaper batch dois.txt --output ./papers
-
-# 查看支持的学校
+openpaper tunnel up | down | status
 openpaper schools
 ```
 
-## 支持的学校
+### 获取顺序
 
-内置 100+ 高校配置，包括清华、北大、复旦、浙大、上海交大等。大部分学校可直接使用。
+1. 开放获取：Unpaywall、arXiv
+2. 易安联隧道（健康时）：无头浏览器经学校 IP 直连出版商
+3. 回退：WebVPN → CARSI 机构登录 → FlareSolverr
+4. 都不行时返回元数据，并说明原因（未订阅、需要登录等）
 
-少数学校需要额外配置 VPN 代理，首次使用时 Agent 会自动提示。支持 WebVPN、EZproxy、EasyConnect、aTrust 四种接入方式。
+### 环境要求
 
-## 自动续期登录与 CARSI（以南京邮电大学 EnLink 为例）
+- Python >= 3.10，Linux（钥匙环用 libsecret 的 `secret-tool`）
+- CloakBrowser（随依赖安装，首次运行时自动下载浏览器）
+- 易安联隧道需要 Node.js 和 [openenlink（njupt 分支）](https://github.com/IoriAkatsuki/openenlink/tree/njupt)
+- FlareSolverr 可选
+
+## 进阶
+
+### 自动续期登录与 CARSI
 
 - **自动续期**：运行一次 `openpaper save-credentials`，账号密码存入系统钥匙环（libsecret / `secret-tool`），不写入明文文件。WebVPN 会话或统一认证票据过期时，会用无头浏览器自动重新登录。自动登录每次只尝试一次，失败（例如出现验证码）时返回 `needs_login`，并附上处理建议。
 - **MCP 全程无头**：MCP 后台不会弹出浏览器窗口，需要人工介入时会在结果里返回状态和处理建议。
@@ -78,7 +125,7 @@ openpaper schools
 - **FlareSolverr**：直连出版商（OA 页面、PDF）遇到 Cloudflare 挑战时，由 FlareSolverr 求解，再把 cookie 交给 requests 下载（实测 ACS 可以）。要求：服务与 openpaper 出口相同（host 网络），且 Chromium 禁用 QUIC（策略 `QuicAllowed: false`）。
 - 浏览器统一使用 `--disable-quic`：HTTP/3 会绕过透明代理（如 OpenClash），导致出口 IP 跳变，Cloudflare 会因此反复挑战。
 
-## 易安联隧道（EnLink 全隧道，推荐）
+### 易安联隧道（EnLink 全隧道）
 
 WebVPN 反代出去时，Cloudflare 看到的是网关的 TLS 指纹（HTTP/1.1），很多出版商会因此一直弹挑战。隧道模式用 [openenlink](https://github.com/Snowflyt/openenlink) 建立和客户端（SwordAgent）一样的全隧道，在本机开一个 SOCKS5 代理（`127.0.0.1:1088`）。这样出网是学校 IP，TLS 指纹是本机浏览器自己的，CF 不再拦截。
 
@@ -106,22 +153,36 @@ WebVPN 反代出去时，Cloudflare 看到的是网关的 TLS 指纹（HTTP/1.1�
 
 FlareSolverr 的 podman quadlet 和 Chromium 禁用 QUIC 的策略见 `contrib/flaresolverr.container` 和 `contrib/flaresolverr-policies/`。
 
-## 环境要求
-
-- Python >= 3.10
-- CloakBrowser（自动安装，用于 CAS 登录和 Cloudflare 绕过）
-- Docker（仅部分学校需要，Agent 会自动提示）
-
 ## 免责声明
 
 本项目是学术论文获取工具，帮助高校师生合法访问机构已订阅的学术资源。不包含任何 VPN 协议实现，不提供 VPN 连接功能。使用者应遵守相关法律法规和学校网络使用规范。
 
 ## 致谢
 
+派生自 [Rimagination/vpnsci](https://github.com/Rimagination/vpnsci)（现名 [instsci](https://github.com/Rimagination/instsci)，MIT）。隧道依赖 [Snowflyt/openenlink](https://github.com/Snowflyt/openenlink)（AGPL-3.0，仅作外部进程调用，不含其代码），浏览器使用 [CloakBrowser](https://github.com/CloakHQ/cloakbrowser)，可选 [FlareSolverr](https://github.com/FlareSolverr/FlareSolverr)。另外感谢：
+
+
 - [webvpn-converter](https://github.com/lcandy2/webvpn-converter) — 学校配置数据
 - [Tuna-Erha-Bot](https://github.com/Konano/Tuna-Erha-Bot) — WebVPN 加密算法
 - [ZJUWebVPN](https://github.com/eWloYW8/ZJUWebVPN) — 动态密钥方案
 - [CASPaperTunneling](https://github.com/qiyang-ustc/CASPaperTunneling) — CAS 认证流程
+
+
+## English
+
+**OpenPaper** is an MCP server and CLI that lets AI agents (Claude Code, Codex, Antigravity, Cursor…) fetch full-text papers through *your* university subscription, fully headless.
+
+- Open-access first (Unpaywall, arXiv), then institutional access via WebVPN / EZproxy / EasyConnect / aTrust / CARSI, built-in configs for 100+ Chinese universities.
+- **Headless auto-login**: credentials live in the system keyring, so expired sessions renew themselves without any pop-up.
+- **Cloudflare-proof**: an EnLink full tunnel (school egress IP) plus CloakBrowser's real-browser fingerprint, with automatic Turnstile clicks. Elsevier/ScienceDirect PDFs download **without an API key**.
+- Tested at NJUPT: IEEE, Wiley, Elsevier, Nature and Springer return PDFs.
+
+```bash
+uv tool install git+https://github.com/IoriAkatsuki/openpaper.git
+claude mcp add openpaper -s user -- openpaper-mcp
+```
+
+Derived from [Rimagination/vpnsci](https://github.com/Rimagination/vpnsci) (now instsci, MIT). For legitimate access to resources your institution already subscribes to.
 
 ## License
 
