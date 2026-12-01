@@ -119,8 +119,8 @@ def test_download_rejects_non_pdf_body():
 def test_await_clicks_turnstile_until_ready(monkeypatch):
     frame = _Frame("https://challenges.cloudflare.com/x", {"x": 0, "y": 0, "width": 300, "height": 65})
     page = _Page([frame])
-    monkeypatch.setattr(eb, "CLICK_INTERVAL_S", 0)
+    monkeypatch.setattr(turnstile, "CLICK_INTERVAL_S", 0)
     calls = iter([None, None, "ok"])
-    assert "ok" == eb._await(page, lambda: next(calls), wait_s=5, poll_s=0)
+    assert "ok" == turnstile.await_ready(page, lambda: next(calls), wait_s=5, poll_s=0)
     assert 2 == len(page.mouse.clicks)
     assert 2 == page.waits  # 等待走 page.wait_for_timeout(处理事件), 而非 time.sleep

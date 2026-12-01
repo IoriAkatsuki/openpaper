@@ -110,3 +110,64 @@ def test_route_switch_closes_other_browser(tmp_path, monkeypatch):
     f._set_route("socks5h://127.0.0.1:1088")
     f._set_route("")
     assert ["webvpn", "tunnel"] == closed
+
+
+ACS_DOI = "10.1021/acs.inorgchem.3c02981"
+ACS_URL = f"https://pubs.acs.org/doi/{ACS_DOI}"
+
+
+def _acs_fetcher(tmp_path, monkeypatch, result):
+    f = _fetcher(tmp_path, monkeypatch, healthy=True)
+    f._route_proxy = "socks5h://127.0.0.1:1088"
+    ctx = object()
+    monkeypatch.setattr(f._tunnel_browser, "context", lambda proxy: ctx)
+    monkeypatch.setattr(fm, "_HAS_CLOAKBROWSER", True)
+    monkeypatch.setattr(fm.acs_browser, "download", lambda c, u: result(ctx, u))
+    monkeypatch.setattr(f, "_tunnel_page_fetch", lambda *a: pytest.fail("generic browser path used"))
+    return f, ctx
+
+
+def test_acs_uses_dedicated_browser_flow(tmp_path, monkeypatch):
+    calls = {}
+
+    def download(ctx, url):
+        calls.update(ctx=ctx, url=url)
+        return fm.acs_browser.AcsResult(pdf=b"%PDF-1.4x")
+
+    def accept(doi, body, paper, source):
+        calls.update(doi=doi, body=body, source=source)
+        paper.source = source
+        return paper
+
+    f, ctx = _acs_fetcher(tmp_path, monkeypatch, download)
+    monkeypatch.setattr(f, "_accept_pdf", accept)
+    paper = f._fetch_via_tunnel(ACS_DOI, ACS_URL, Paper(doi=ACS_DOI))
+    assert {"ctx": ctx, "url": ACS_URL, "doi": ACS_DOI, "body": b"%PDF-1.4x",
+            "source": "tunnel_browser"} == calls
+    assert "tunnel_browser" == paper.source
+
+
+def test_acs_without_institutional_access_stops_further_requests(tmp_path, monkeypatch):
+    html = ('<html><head><meta name="citation_title" content="Antimony Bromide"></head>'
+            '<body>Buy This Article</body></html>')
+    f, _ = _acs_fetcher(tmp_path, monkeypatch, lambda c, u: fm.acs_browser.AcsResult(guest=True, html=html))
+    monkeypatch.setattr(f, "_tunnel_requests_pdf", lambda *a: pytest.fail("requests path used"))
+    monkeypatch.setattr(f, "_tunnel_html", lambda *a: pytest.fail("html path used"))
+    paper = f._fetch_via_tunnel(ACS_DOI, ACS_URL, Paper(doi=ACS_DOI))
+    assert ("metadata_only", "Antimony Bromide") == (paper.status, paper.title)
+    assert "ACS" in paper.status_reason
+
+
+def test_acs_url_detection():
+    assert True is fm.PaperFetcher._is_acs_url(ACS_URL)
+    assert False is fm.PaperFetcher._is_acs_url("https://pubs.acs.org.evil.example/doi/10.1/x")
+    assert False is fm.PaperFetcher._is_acs_url("https://acs.org/")
+
+
+def test_fetch_closes_tunnel_browser_after_each_tunnel_fetch(tmp_path, monkeypatch):
+    f = _fetcher(tmp_path, monkeypatch, healthy=True)
+    monkeypatch.setattr(f, "_fetch_via_tunnel", lambda d, u, p: Paper(doi=d, status="metadata_only"))
+    closed = []
+    monkeypatch.setattr(f._tunnel_browser, "close", lambda: closed.append(True))
+    f.fetch(DOI, use_cache=False)
+    assert [True] == closed  # Chrome 的后台重连只有重启浏览器才停

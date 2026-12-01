@@ -2,6 +2,8 @@
 
 独立 profile, 与 WebVPN 登录用的 chrome-profile 互不污染; 只在调用线程中创建与使用
 (MCP 的单线程执行器满足 sync Playwright 的线程约束)。
+cookie 和 HTTP 缓存留在 profile 里, 所以浏览器可以随时关掉重开: 抓取结束后由 fetcher 关闭
+(Chrome 对隧道连不上的主机会在后台一直重连, 关页面也停不下来, 只有重启浏览器才停)。
 """
 
 import logging

@@ -14,7 +14,7 @@ import requests
 
 from .auth import EZProxyAuth, WebVPNAuth
 from .http_utils import request_with_retry
-from . import carsi_browser, elsevier_browser, tunnel, turnstile
+from . import acs_browser, carsi_browser, elsevier_browser, tunnel, turnstile
 from .carsi import CARSIClient, detect_publisher
 from .cf_bypass import CFBypass
 from .config import Config
@@ -138,6 +138,9 @@ class PaperFetcher:
 
         if self._route_proxy:
             paper = self._fetch_via_tunnel(doi, url, paper)
+            # Chrome 对隧道连不上的主机(Turnstile 的 brunhild 等)会在后台一直重连, 关页面也停不下来,
+            # 只有重启浏览器才停: 每次抓取后都关掉, 下一张重新启动(cookie 与缓存都在 profile 里)
+            self._tunnel_browser.close()
             if paper.status == "ok" or not self._tunnel_lost():
                 return paper
             logger.warning("Tunnel went down during fetch; retrying via WebVPN.")
@@ -224,8 +227,9 @@ class PaperFetcher:
     def _fetch_via_tunnel(self, doi: str | None, url: str, paper: Paper) -> Paper:
         """隧道模式: 学校出口 IP + 本地客户端指纹直连出版商, 不做 WebVPN URL 转换。
 
-        顺序: 浏览器(过 CF, 实测 Wiley/IEEE 可用) → requests+FlareSolverr(实测 ACS 可用)
+        顺序: 浏览器(过 CF; 实测 Wiley/IEEE/Elsevier/ACS 可用) → requests+FlareSolverr
         → Elsevier API(若配置了 key) → HTML 正文。
+        浏览器已给出明确结论时(如 ACS 无机构权限)直接返回, 不再用其余路径重复请求。
         """
         paper.status, paper.status_reason = "ok", ""
         got = self._tunnel_browser_pdf(doi, url, paper) if doi else None
@@ -253,6 +257,8 @@ class PaperFetcher:
             if self._is_elsevier_url(url):  # 需过两道 Turnstile 并按 PII 取 pdfft, 通用路径必被判机器人
                 body = elsevier_browser.download(ctx, url)
                 return self._accept_pdf(doi, body, paper, "tunnel_browser") if body else None
+            if self._is_acs_url(url):  # 页面就绪不能靠 load 事件; 无机构权限时后续路径同样拿不到
+                return self._tunnel_acs_pdf(ctx, paper, doi=doi, url=url)
             got = self._tunnel_page_fetch(ctx, doi, url, paper)
             if got is None:
                 got = self._browser_pdf_download(ctx, url, doi, paper)
@@ -260,9 +266,19 @@ class PaperFetcher:
             logger.warning("Tunnel browser download failed: %s", e)
             self._tunnel_browser.close()
             return None
-        if got:
+        if got and got.status == "ok":
             got.source = "tunnel_browser"
         return got
+
+    def _tunnel_acs_pdf(self, ctx, paper: Paper, *, doi: str, url: str) -> Paper | None:
+        """拿到 PDF 或确认无机构权限时返回 paper(后者带摘要页元数据与原因), 否则返回 None。"""
+        result = acs_browser.download(ctx, url)
+        if result.pdf:
+            return self._accept_pdf(doi, result.pdf, paper, "tunnel_browser")
+        if result.guest:
+            self._apply_extracted(paper, html_extractor.extract(result.html, url))
+            paper.status, paper.status_reason = "metadata_only", acs_browser.NOT_ENTITLED_REASON
+        return paper if result.guest else None
 
     def _tunnel_requests_pdf(self, doi: str, url: str, paper: Paper) -> Paper | None:
         pdf_url = self._build_publisher_pdf_url(doi, url)
@@ -1001,6 +1017,11 @@ class PaperFetcher:
     def _is_elsevier_url(url: str) -> bool:
         low = (url or "").lower()
         return "sciencedirect" in low or "elsevier" in low
+
+    @staticmethod
+    def _is_acs_url(url: str) -> bool:
+        host = (urlparse(url or "").hostname or "").lower()
+        return host == "pubs.acs.org" or host.endswith(".pubs.acs.org")
 
     def _metadata_only_reason(self, url: str) -> str:
         """仅拿到元数据时给出可操作的原因。"""
