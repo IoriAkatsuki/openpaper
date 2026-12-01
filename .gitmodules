@@ -1,0 +1,4 @@
+[submodule "vendor/openenlink"]
+	path = vendor/openenlink
+	url = https://github.com/IoriAkatsuki/openenlink.git
+	branch = njupt

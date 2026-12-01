@@ -130,20 +130,23 @@ openpaper schools
 WebVPN 反代出去时，Cloudflare 看到的是网关的 TLS 指纹（HTTP/1.1），很多出版商会因此一直弹挑战。隧道模式用 [openenlink](https://github.com/Snowflyt/openenlink) 建立和客户端（SwordAgent）一样的全隧道，在本机开一个 SOCKS5 代理（`127.0.0.1:1088`）。这样出网是学校 IP，TLS 指纹是本机浏览器自己的，CF 不再拦截。
 
 - 隧道 token 由 openpaper 自动获取：先用钥匙环里的账号无头登录 WebVPN，再调用 `/enlink/api/client/user/terminal/rules/<userId>`。token 只通过子进程的 stdin 传给 openenlink，不会出现在 argv、日志或文件里。
-- 需要带 `connect` 子命令的 openenlink：用 [IoriAkatsuki/openenlink](https://github.com/IoriAkatsuki/openenlink/tree/njupt) 的 `njupt` 分支（这个补丁还没合入上游）。
+- openenlink 以 git 子模块 `vendor/openenlink` 随仓库分发（[IoriAkatsuki/openenlink](https://github.com/IoriAkatsuki/openenlink/tree/njupt) 的 `njupt` 分支，含 `connect` 子命令与 DNS 失败缓存，已向上游提 PR）。一条命令安装：
 
   ```bash
-  git clone -b njupt https://github.com/IoriAkatsuki/openenlink.git
+  openpaper tunnel install
   ```
+
+  它会初始化子模块（用 pip 安装、没有子模块时克隆到 `~/.openpaper/openenlink`），在找不到 Node.js 26.9+ 时下载官方 Node 到 `~/.openpaper/node`，再 `npm install` 编译 TCP/IP 栈（首次需几分钟，需要 git、curl、tar）。
 - 配置（`~/.openpaper/config.json`）：
 
   ```json
   {
     "tunnel_enabled": true,
-    "tunnel_proxy_url": "socks5h://127.0.0.1:1088",
-    "tunnel_command": "node /path/to/openenlink/src/cli.ts"
+    "tunnel_proxy_url": "socks5h://127.0.0.1:1088"
   }
   ```
+
+  `tunnel_command` 留空即自动使用安装好的 openenlink；要用别处的 openenlink 时再填，例如 `"node /path/to/openenlink/src/cli.ts"`。
 
 - 管理命令：`openpaper tunnel up | down | status`（`run` 在前台运行监管进程，供 systemd 调用）。监管进程掉线后会按退避重启。
 - 开机自启：把 `contrib/openpaper-tunnel.service` 复制到 `~/.config/systemd/user/`，然后执行 `systemctl --user enable --now openpaper-tunnel`。
