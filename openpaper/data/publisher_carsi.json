@@ -44,6 +44,24 @@
     "success_url_pattern": "tandfonline.com",
     "pdf_pattern": "/doi/pdf/{doi}?needAccess=true"
   },
+  "acs": {
+    "name": "ACS Publications",
+    "domains": ["pubs.acs.org"],
+    "login_url": "https://pubs.acs.org/action/ssostart",
+    "search_selector": "input#institution-search, input[name='institution']",
+    "result_selector": ".institution-list a, .search-results a",
+    "success_url_pattern": "pubs.acs.org",
+    "pdf_pattern": "/doi/pdf/{doi}"
+  },
+  "rsc": {
+    "name": "Royal Society of Chemistry",
+    "domains": ["pubs.rsc.org"],
+    "login_url": "https://pubs.rsc.org/en/account/logon",
+    "search_selector": "input#institution-search, input[name='institution']",
+    "result_selector": ".institution-list a, .search-results a",
+    "success_url_pattern": "pubs.rsc.org",
+    "pdf_pattern": "/en/content/articlepdf/{doi}"
+  },
   "nature": {
     "name": "Nature",
     "domains": ["nature.com"],

@@ -29,6 +29,18 @@ SITES = {
         "origin": "https://onlinelibrary.wiley.com",
         "pdf_path": "/doi/pdfdirect/{doi}",
     },
+    # 以下两家同为 Atypon 平台, 使用同样的 /action/ssostart?idp= 流程(未经实测)。
+    # RSC 不是 Atypon, 流程不同, 故意不加入。
+    "acs": {
+        "hosts": ("pubs.acs.org",),
+        "origin": "https://pubs.acs.org",
+        "pdf_path": "/doi/pdf/{doi}",
+    },
+    "tandfonline": {
+        "hosts": ("tandfonline.com",),
+        "origin": "https://www.tandfonline.com",
+        "pdf_path": "/doi/pdf/{doi}",
+    },
 }
 CHALLENGE_TITLE_PREFIXES = ("请稍候", "Just a moment", "Loading")
 LOGIN_URL_MARKERS = ("ssostart", "login", "wayf", "shib")
@@ -122,7 +134,7 @@ class CarsiBrowser:
                     # 已登录上下文里重新 SSO 会卡在 IdP Authn/External(实测), 重建上下文再登录
                     self._close()
                     page = self._ensure_page()
-                failed = self._sign_in(page, SITES[key], doi)
+                failed = self._sign_in(page, SITES[key], doi, key)
                 if failed:
                     if failed.status == "timeout":
                         self._close()  # 卡死的挑战可能污染上下文, 下次重建
@@ -146,7 +158,7 @@ class CarsiBrowser:
         inject_saved_cookies(self._ctx, self.config.cookie_path)
         return self._page
 
-    def _sign_in(self, page, site: dict, doi: str) -> CarsiResult | None:
+    def _sign_in(self, page, site: dict, doi: str, site_key: str = "wiley") -> CarsiResult | None:
         """CARSI 登录; 成功返回 None(页面停在该文文章页), 否则返回失败结果。"""
         # profile 会恢复上次的 IdP 会话 cookie, 其服务端会话已失效 → "problem finding your session"(实测成败交替)
         page.context.clear_cookies(domain=self._idp_host)
@@ -170,7 +182,7 @@ class CarsiBrowser:
                 if creds and fill_cas_form(page, *creds):
                     auto_tried = True  # 只试一次, 防止密码错误时反复提交导致锁号
                     continue
-                return CarsiResult(status="needs_login", reason=_login_hint(auto_tried))
+                return CarsiResult(status="needs_login", reason=_login_hint(auto_tried, site_key))
         logger.warning("CARSI SSO timed out at %s | %s", _safe_title(page)[:30], page.url[:120])
         return CarsiResult(status="timeout", reason="CARSI 登录超时(Cloudflare 验证或 SSO 未完成), 请稍后重试。")
 
@@ -205,12 +217,12 @@ class CarsiBrowser:
         self._signed_in.clear()
 
 
-def _login_hint(auto_tried: bool) -> str:
+def _login_hint(auto_tried: bool, key: str = "wiley") -> str:
     if auto_tried:
         return ("统一认证自动登录失败(密码可能已改或出现验证码)。请运行 `openpaper save-credentials` 更新密码, "
-                "或运行 `openpaper carsi-login -p wiley` 手动登录一次。")
+                f"或运行 `openpaper carsi-login -p {key}` 手动登录一次。")
     return ("学校统一认证票据已过期。运行一次 `openpaper save-credentials` 保存账号密码后即可自动续期; "
-            "或运行 `openpaper carsi-login -p wiley` 手动登录。")
+            f"或运行 `openpaper carsi-login -p {key}` 手动登录。")
 
 
 def _safe_title(page) -> str:

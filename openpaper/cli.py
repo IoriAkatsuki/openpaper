@@ -303,6 +303,7 @@ def config_cmd(
     set_carsi_enable: bool = typer.Option(False, "--carsi-enable", help="Enable CARSI/Shibboleth federated auth."),
     set_carsi_disable: bool = typer.Option(False, "--carsi-disable", help="Disable CARSI auth."),
     set_carsi_school: str = typer.Option("", "--carsi-school", help="Set school name for CARSI WAYF."),
+    set_carsi_idp: str = typer.Option("", "--carsi-idp-entity-id", help="Set school Shibboleth IdP entityID (e.g. https://idp.njupt.edu.cn/idp/shibboleth)."),
 ):
     """View or update configuration."""
     cfg = Config.load()
@@ -374,12 +375,17 @@ def config_cmd(
         changed = True
         console.print(f"[green]CARSI school set to: {set_carsi_school}[/green]")
 
+    if set_carsi_idp:
+        cfg.carsi_idp_entity_id = set_carsi_idp.strip()
+        changed = True
+        console.print(f"[green]CARSI IdP entityID set to: {cfg.carsi_idp_entity_id}[/green]")
+
     if changed:
         cfg.save()
 
     has_setter = any([set_email, set_output, set_webvpn_url, set_school, set_proxy_url,
                       set_elsevier_key, set_elsevier_token, set_flaresolverr,
-                      set_carsi_enable, set_carsi_disable, set_carsi_school])
+                      set_carsi_enable, set_carsi_disable, set_carsi_school, set_carsi_idp])
     if show and not has_setter:
         # Determine school type
         try:
@@ -399,6 +405,7 @@ def config_cmd(
         console.print(f"  FlareSolverr URL:  {cfg.flaresolverr_url}")
         console.print(f"  CARSI enabled:     {'Yes' if cfg.carsi_enabled else 'No'}")
         console.print(f"  CARSI school:      {cfg.carsi_idp_name or '(not set)'}")
+        console.print(f"  CARSI IdP entity:  {cfg.carsi_idp_entity_id or '(not set)'}")
         console.print(f"  Output dir:        {cfg.output_dir}")
         console.print(f"  Cache dir:         {cfg.cache_dir}")
         console.print(f"  Cookie path:       {cfg.cookie_path}")
@@ -422,13 +429,13 @@ def save_credentials(
     if _save(config.school, username, password):
         console.print(f"[green]已存入系统钥匙环(学校: {config.school})。[/green]")
     else:
-        console.print("[red]保存失败: 需要 secret-tool(libsecret) 与已解锁的系统钥匙环。[/red]")
+        console.print("[red]保存失败: 需要已解锁的系统钥匙环 (Windows 凭据管理器 / macOS 钥匙串 / Linux secret-tool (libsecret))。[/red]")
         raise typer.Exit(1)
 
 
 @app.command()
 def carsi_login(
-    publisher: str = typer.Option("", "--publisher", "-p", help="Publisher (sciencedirect, springer, wiley, ieee, tandfonline, nature). Omit to pick from article URL."),
+    publisher: str = typer.Option("", "--publisher", "-p", help="Publisher (sciencedirect, springer, wiley, ieee, tandfonline, nature, acs, rsc). Omit to pick from article URL."),
     url: str = typer.Option("", "--url", "-u", help="Article URL to auto-detect publisher."),
     force: bool = typer.Option(False, "--force", "-f", help="Force re-login."),
     verbose: bool = typer.Option(False, "--verbose", "-v", help="Verbose logging."),
@@ -437,7 +444,7 @@ def carsi_login(
     _setup_logging(verbose)
     config = Config.load()
 
-    # 新路径: 配置了 IdP entityID 且出版商在 carsi_browser.SITES 中(如 Wiley)
+    # 新路径: 配置了 IdP entityID 且出版商在 carsi_browser.SITES 中(Wiley/ACS/T&F)
     from . import carsi_browser
     if config.carsi_idp_entity_id and publisher in carsi_browser.SITES:
         if carsi_browser.interactive_sign_in(config, publisher):

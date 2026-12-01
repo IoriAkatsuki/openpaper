@@ -130,3 +130,47 @@ def test_fetch_pdf_html_403_is_not_entitled(tmp_path):
 def test_fetch_pdf_js_error(tmp_path):
     res = _browser(tmp_path)._fetch_pdf(_PdfPage({"error": "TypeError: Failed to fetch"}), "wiley", "10.1002/x")
     assert "error" == res.status
+
+
+@pytest.mark.parametrize("url,key", [
+    ("https://pubs.acs.org/doi/10.1021/jacs.1c00001", "acs"),
+    ("https://www.tandfonline.com/doi/full/10.1080/x", "tandfonline"),
+])
+def test_site_for_atypon_publishers(url, key):
+    assert key == site_for(url)
+
+
+def test_site_for_rsc_not_supported():
+    assert None is site_for("https://pubs.rsc.org/en/content/articlelanding/2020/sc/d0sc00001a")
+
+
+@pytest.mark.parametrize("key", ["acs", "tandfonline"])
+def test_sso_start_url_uses_atypon_flow(key):
+    url = carsi_browser._sso_start_url(carsi_browser.SITES[key], "https://idp.njupt.edu.cn/idp/shibboleth", "/doi/x")
+    assert url.startswith(carsi_browser.SITES[key]["origin"] + "/action/ssostart?idp=")
+
+
+@pytest.mark.parametrize("auto", [True, False])
+def test_login_hint_uses_publisher_key(auto):
+    assert "carsi-login -p acs" in carsi_browser._login_hint(auto, "acs")
+    assert "wiley" not in carsi_browser._login_hint(auto, "acs")
+
+
+def test_publisher_json_has_acs_and_rsc():
+    from importlib import resources
+    data = json.loads((resources.files("openpaper") / "data" / "publisher_carsi.json").read_text(encoding="utf-8"))
+    assert "pubs.acs.org" in data["acs"]["domains"]
+    assert "pubs.rsc.org" in data["rsc"]["domains"]
+
+
+def test_config_cmd_sets_and_shows_idp_entity_id(tmp_path, monkeypatch):
+    from typer.testing import CliRunner
+    from openpaper import cli, config
+    monkeypatch.setattr(config, "DEFAULT_BASE_DIR", tmp_path)
+    runner = CliRunner()
+    idp = "https://idp.njupt.edu.cn/idp/shibboleth"
+    res = runner.invoke(cli.app, ["config-cmd", "--carsi-idp-entity-id", idp])
+    assert res.exit_code == 0
+    assert json.loads((tmp_path / "config.json").read_text())["carsi_idp_entity_id"] == idp
+    res = runner.invoke(cli.app, ["config-cmd"])
+    assert idp in res.output
