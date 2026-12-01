@@ -9,7 +9,7 @@
   <img src="https://img.shields.io/badge/headless-100%25-black.svg" alt="headless">
 </p>
 
-<p align="center"><a href="#中文">中文</a> | <a href="#english">English</a></p>
+<p align="center"><a href="#中文">中文</a> | <a href="#english">English</a> | <a href="FAQ.md">FAQ</a></p>
 
 ## 中文
 
@@ -34,7 +34,7 @@
 | Elsevier / ScienceDirect | ✅ PDF（冷启动 15–60 秒） |
 | Nature / Springer | ✅ PDF |
 | ACS | ⚠️ 时好时坏，开放获取的可以 |
-| Taylor & Francis | ❌ 只有摘要（学校未订阅） |
+| Taylor & Francis | ➖ 未实测（南邮未订阅，代码已内置适配） |
 | RSC | ❌ id.rsc.org 无法访问 |
 
 其他学校走 WebVPN、EZproxy、EasyConnect、aTrust，内置 100+ 高校配置；没实测过的，欢迎提 issue 反馈结果。
@@ -55,7 +55,7 @@ uv tool install git+https://github.com/IoriAkatsuki/openpaper.git
 pipx install git+https://github.com/IoriAkatsuki/openpaper.git
 
 openpaper config-cmd --school 你的学校
-openpaper save-credentials        # 账号密码存入钥匙环，之后自动续期
+openpaper save-credentials        # 账号密码存入系统钥匙环（Win / macOS / Linux），之后自动续期
 ```
 
 接入 MCP：
@@ -110,18 +110,21 @@ openpaper schools
 
 ### 环境要求
 
-- Python >= 3.10，Linux（钥匙环用 libsecret 的 `secret-tool`）
-- CloakBrowser（随依赖安装，首次运行时自动下载浏览器）
-- 易安联隧道需要 Node.js 和 [openenlink（njupt 分支）](https://github.com/IoriAkatsuki/openenlink/tree/njupt)
-- FlareSolverr 可选
+- **Python >= 3.10**（项目依赖已包含 `keyring>=25.0.0`）
+- **操作系统**：支持 **Linux**（实测），以及 **Windows** / **macOS**（系统钥匙环与隧道监管代码已跨平台适配，但尚未在 Windows / macOS 上实测）。`openpaper save-credentials` 在 Linux 优先使用 `secret-tool`（libsecret）并可回退到 Python `keyring`，在 Windows 使用凭据管理器、在 macOS 使用钥匙串
+- **CloakBrowser**（随依赖安装，首次运行时自动下载浏览器）
+- **易安联隧道**需要 Node.js 和 [openenlink（njupt 分支）](https://github.com/IoriAkatsuki/openenlink/tree/njupt)（隧道监管代码已跨平台适配，Windows / macOS 未实测；`systemd` 开机自启仅限 Linux）
+- **FlareSolverr** 可选
+
+更多常见问题见 [FAQ.md](FAQ.md)。
 
 ## 进阶
 
 ### 自动续期登录与 CARSI
 
-- **自动续期**：运行一次 `openpaper save-credentials`，账号密码存入系统钥匙环（libsecret / `secret-tool`），不写入明文文件。WebVPN 会话或统一认证票据过期时，会用无头浏览器自动重新登录。自动登录每次只尝试一次，失败（例如出现验证码）时返回 `needs_login`，并附上处理建议。
+- **自动续期**：运行一次 `openpaper save-credentials`，账号密码存入系统钥匙环（Linux 优先 `secret-tool`/libsecret 并可回退到 `keyring`，Windows 凭据管理器与 macOS 钥匙串使用 `keyring`），不写入明文文件。WebVPN 会话或统一认证票据过期时，会用无头浏览器自动重新登录（Linux 已实测，Windows / macOS 未实测）。自动登录每次只尝试一次，失败（例如出现验证码）时返回 `needs_login`，并附上处理建议。
 - **MCP 全程无头**：MCP 后台不会弹出浏览器窗口，需要人工介入时会在结果里返回状态和处理建议。
-- **CARSI**：在 `~/.openpaper/config.json` 中设置 `carsi_idp_entity_id`（南邮为 `https://idp.njupt.edu.cn/idp/shibboleth`）之后，WebVPN 反代过不了 Cloudflare 的出版商会改走「机构登录 + 无头浏览器」（目前只有 Wiley）。IdP 的使用条款页会被自动勾选同意，属性发布会按出版商记住。
+- **CARSI**：运行 `openpaper config-cmd --carsi-idp-entity-id https://idp.njupt.edu.cn/idp/shibboleth`（南邮示例，也可直接编辑 `~/.openpaper/config.json` 的 `carsi_idp_entity_id`）之后，WebVPN 反代过不了 Cloudflare 的出版商会改走「机构登录 + 无头浏览器」（Wiley 已实测，ACS / T&F 已内置但未实测，RSC 暂不支持）。IdP 的使用条款页会被自动勾选同意，属性发布会按出版商记住。
 - **FlareSolverr**：直连出版商（OA 页面、PDF）遇到 Cloudflare 挑战时，由 FlareSolverr 求解，再把 cookie 交给 requests 下载（实测 ACS 可以）。要求：服务与 openpaper 出口相同（host 网络），且 Chromium 禁用 QUIC（策略 `QuicAllowed: false`）。
 - 浏览器统一使用 `--disable-quic`：HTTP/3 会绕过透明代理（如 OpenClash），导致出口 IP 跳变，Cloudflare 会因此反复挑战。
 
@@ -148,11 +151,11 @@ WebVPN 反代出去时，Cloudflare 看到的是网关的 TLS 指纹（HTTP/1.1�
 
   `tunnel_command` 留空即自动使用安装好的 openenlink；要用别处的 openenlink 时再填，例如 `"node /path/to/openenlink/src/cli.ts"`。
 
-- 管理命令：`openpaper tunnel up | down | status`（`run` 在前台运行监管进程，供 systemd 调用）。监管进程掉线后会按退避重启。
-- 开机自启：把 `contrib/openpaper-tunnel.service` 复制到 `~/.config/systemd/user/`，然后执行 `systemctl --user enable --now openpaper-tunnel`。
+- 管理命令：`openpaper tunnel up | down | status`（`run` 在前台运行监管进程，供 systemd 调用）。监管进程掉线后会按退避重启；监管代码已适配 Windows / macOS（未实测）。
+- 开机自启（仅 Linux）：把 `contrib/openpaper-tunnel.service` 复制到 `~/.config/systemd/user/`，然后执行 `systemctl --user enable --now openpaper-tunnel`。
 - 隧道健康时，出版商流量直接走代理，不做 WebVPN URL 转换；隧道不健康时，本次抓取自动回退 WebVPN → CARSI → FlareSolverr。
 - ScienceDirect（Elsevier）走隧道时用 CloakBrowser 无头浏览器：文章页和 `pdf.sciencedirectassets.com` 各有一道 Cloudflare Turnstile，会自动点击复选框；按 PII 找本文的 `pdfft` 链接，跳到 PDF 域后在页内 fetch。直接 fetch pdfft 或用 requests 请求都会被判为机器人（403）。
-- 南邮实测：IEEE、Wiley、Elsevier 走隧道都能下载 PDF（Elsevier 冷启动 15–60 秒，不需要 API key）；T&F 只能拿到摘要；RSC 的 id.rsc.org 无法访问。
+- 南邮实测：IEEE、Wiley、Elsevier 走隧道都能下载 PDF（Elsevier 冷启动 15–60 秒，不需要 API key）；T&F 因南邮未订阅未实测（仅返回摘要，代码已内置适配）；RSC 的 id.rsc.org 无法访问。
 
 FlareSolverr 的 podman quadlet 和 Chromium 禁用 QUIC 的策略见 `contrib/flaresolverr.container` 和 `contrib/flaresolverr-policies/`。
 
@@ -175,15 +178,22 @@ FlareSolverr 的 podman quadlet 和 Chromium 禁用 QUIC 的策略见 `contrib/f
 
 **OpenPaper** is an MCP server and CLI that lets AI agents (Claude Code, Codex, Antigravity, Cursor…) fetch full-text papers through *your* university subscription, fully headless.
 
-- Open-access first (Unpaywall, arXiv), then institutional access via WebVPN / EZproxy / EasyConnect / aTrust / CARSI, built-in configs for 100+ Chinese universities.
-- **Headless auto-login**: credentials live in the system keyring, so expired sessions renew themselves without any pop-up.
-- **Cloudflare-proof**: an EnLink full tunnel (school egress IP) plus CloakBrowser's real-browser fingerprint, with automatic Turnstile clicks. Elsevier/ScienceDirect PDFs download **without an API key**.
-- Tested at NJUPT: IEEE, Wiley, Elsevier, Nature and Springer return PDFs.
+- **Open-access first** (Unpaywall, arXiv), then institutional access via EnLink full tunnel, WebVPN, EZproxy, EasyConnect, aTrust, or CARSI (set up with `openpaper config-cmd --carsi-idp-entity-id <IdP>`; browser mode tested on Wiley, built in but untested for ACS and Taylor & Francis) — with built-in configs for 100+ Chinese universities.
+- **Headless auto-login**: credentials are stored in the system keyring (Windows Credential Manager, macOS Keychain, or Linux `secret-tool`/libsecret with Python `keyring` fallback), so expired sessions renew themselves without any pop-up (tested on Linux; Windows/macOS support is implemented in code but untested live).
+- **Cloudflare-proof**: an EnLink full tunnel (school egress IP) plus CloakBrowser's real-browser fingerprint (auto-downloaded on first run), with automatic Turnstile clicks. Elsevier/ScienceDirect PDFs download **without an API key**.
+- **Tested at NJUPT**: IEEE, Wiley, Elsevier, Nature, and Springer return PDFs (ACS is intermittent / OA works; RSC is blocked at `id.rsc.org`; Taylor & Francis is untested due to no NJUPT subscription, though adapter code is built in).
+
+Requirements: Python >= 3.10 (`keyring>=25.0.0` is included in dependencies; Node.js + [openenlink `njupt` branch](https://github.com/IoriAkatsuki/openenlink/tree/njupt) for the EnLink tunnel — the tunnel supervisor is cross-platform in code, `systemd` auto-start is Linux-only, and Windows/macOS live runs are untested).
 
 ```bash
 uv tool install git+https://github.com/IoriAkatsuki/openpaper.git
+# or: pipx install git+https://github.com/IoriAkatsuki/openpaper.git
+openpaper config-cmd --school <your-school>
+openpaper save-credentials        # System keyring (Win / macOS / Linux)
 claude mcp add openpaper -s user -- openpaper-mcp
 ```
+
+See [FAQ.md](FAQ.md) (in Chinese) for common questions.
 
 Derived from [Rimagination/vpnsci](https://github.com/Rimagination/vpnsci) (now instsci, MIT). For legitimate access to resources your institution already subscribes to.
 
