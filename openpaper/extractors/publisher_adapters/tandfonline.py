@@ -14,12 +14,16 @@ def extract(html: str, url: str = "") -> dict:
     """Extract paper content from Taylor & Francis HTML."""
     soup = BeautifulSoup(html, "lxml")
 
+    # Read title/authors before decomposing <header>, which may contain them.
+    title = _extract_title(soup)
+    authors = _extract_authors(soup)
+
     for tag in soup.find_all(["script", "style", "nav", "footer", "header"]):
         tag.decompose()
 
     return {
-        "title": _extract_title(soup),
-        "authors": _extract_authors(soup),
+        "title": title,
+        "authors": authors,
         "abstract": _extract_abstract(soup),
         "full_text": _extract_body(soup),
         "figures": _extract_figures(soup),
@@ -86,7 +90,7 @@ def _extract_body(soup: BeautifulSoup) -> str:
 
             text_parts = []
             for child in section.children:
-                if child.name:
+                if child.name and child != heading:
                     if child.name == "table":
                         table_text = _extract_table(child)
                         if table_text:

@@ -45,7 +45,109 @@ def test_browser_pdf_urls_sciencedirect_are_absolute():
 def test_browser_pdf_urls_wiley():
     urls = PaperFetcher._build_browser_pdf_urls(
         "10.1002/cta.4100", "https://onlinelibrary.wiley.com/doi/10.1002/cta.4100")
-    assert "https://onlinelibrary.wiley.com/doi/pdfdirect/10.1002/cta.4100" == urls[0]
+    assert [
+        "https://onlinelibrary.wiley.com/doi/pdfdirect/10.1002/cta.4100",
+        "https://onlinelibrary.wiley.com/doi/pdf/10.1002/cta.4100",
+    ] == urls
+
+
+def test_browser_pdf_urls_springer():
+    urls = PaperFetcher._build_browser_pdf_urls(
+        "10.1007/s10836-024-06100-1",
+        "https://link.springer.com/article/10.1007/s10836-024-06100-1",
+    )
+    assert ["https://link.springer.com/content/pdf/10.1007/s10836-024-06100-1.pdf"] == urls
+
+
+@pytest.mark.parametrize("article_url", [
+    "https://pubs.rsc.org/en/content/articlelanding/2024/sc/d4sc00001a",
+    "https://pubs.rsc.org/en/content/articlehtml/2024/sc/d4sc00001a",
+])
+def test_browser_pdf_urls_rsc(article_url):
+    urls = PaperFetcher._build_browser_pdf_urls("10.1039/d4sc00001a", article_url)
+    assert ["https://pubs.rsc.org/en/content/articlepdf/2024/sc/d4sc00001a"] == urls
+    assert "https://pubs.rsc.org/en/content/articlepdf/2024/sc/d4sc00001a" == build(
+        "10.1039/d4sc00001a", article_url
+    )
+
+
+def test_browser_pdf_urls_rsc_non_convertible_returns_empty():
+    urls = PaperFetcher._build_browser_pdf_urls(
+        "10.1039/d4sc00001a",
+        "https://pubs.rsc.org/en/journals/journalissues/sc",
+    )
+    assert [] == urls
+
+
+def test_browser_pdf_urls_nature():
+    urls = PaperFetcher._build_browser_pdf_urls(
+        "10.1038/s41586-020-2649-2",
+        "https://www.nature.com/articles/s41586-020-2649-2",
+    )
+    assert ["https://www.nature.com/articles/s41586-020-2649-2.pdf"] == urls
+
+
+@pytest.mark.parametrize("article_url", [
+    "https://ieeexplore.ieee.org/document/52187/",
+    "https://ieeexplore.ieee.org/abstract/document/52187?casa_token=x",
+    "https://ieeexplore.ieee.org/stamp/stamp.jsp?tp=&arnumber=52187",
+])
+def test_browser_pdf_urls_ieee(article_url):
+    urls = PaperFetcher._build_browser_pdf_urls("10.1109/4.52187", article_url)
+    assert [IEEE_PDF] == urls
+
+
+def test_browser_pdf_urls_ieee_without_arnumber_returns_empty():
+    urls = PaperFetcher._build_browser_pdf_urls(
+        "10.1109/4.52187",
+        "https://ieeexplore.ieee.org/xpl/conhome",
+    )
+    assert [] == urls
+
+
+def test_browser_pdf_urls_tandfonline():
+    urls = PaperFetcher._build_browser_pdf_urls(
+        "10.1080/00207217.2024.1234567",
+        "https://www.tandfonline.com/doi/full/10.1080/00207217.2024.1234567",
+    )
+    assert [
+        "https://www.tandfonline.com/doi/pdf/10.1080/00207217.2024.1234567?needAccess=true",
+        "https://www.tandfonline.com/doi/pdf/10.1080/00207217.2024.1234567",
+    ] == urls
+
+
+def test_browser_pdf_urls_acs():
+    urls = PaperFetcher._build_browser_pdf_urls(
+        "10.1021/jacs.4c00001",
+        "https://pubs.acs.org/doi/10.1021/jacs.4c00001",
+    )
+    assert ["https://pubs.acs.org/doi/pdf/10.1021/jacs.4c00001"] == urls
+
+
+@pytest.mark.parametrize(("base_url", "expected"), [
+    ("https://pubs.acs.org/doi/full/10.1021/jacs.4c00001",
+     "https://pubs.acs.org/doi/pdf/10.1021/jacs.4c00001"),
+    ("https://pubs.acs.org/doi/abs/10.1021/jacs.4c00001",
+     "https://pubs.acs.org/doi/pdf/10.1021/jacs.4c00001"),
+    ("https://onlinelibrary.wiley.com/doi/full/10.1002/cta.4100",
+     "https://onlinelibrary.wiley.com/doi/pdfdirect/10.1002/cta.4100"),
+    ("https://www.tandfonline.com/doi/10.1080/00207217.2024.1234567",
+     "https://www.tandfonline.com/doi/pdf/10.1080/00207217.2024.1234567"),
+    ("https://www.tandfonline.com/doi/epdf/10.1080/00207217.2024.1234567",
+     "https://www.tandfonline.com/doi/pdf/10.1080/00207217.2024.1234567"),
+    ("https://pubs.rsc.org/en/content/articlehtml/2024/sc/d4sc00001a",
+     "https://pubs.rsc.org/en/content/articlepdf/2024/sc/d4sc00001a"),
+])
+def test_find_pdf_link_strategy3_patterns(base_url, expected):
+    assert expected == _bare_fetcher()._find_pdf_link("<html><body></body></html>", base_url)
+
+
+def test_find_pdf_link_rsc_articlepdf_href():
+    html = '<html><body><a href="/en/content/articlepdf/2024/sc/d4sc00001a">Article</a></body></html>'
+    got = _bare_fetcher()._find_pdf_link(
+        html, "https://pubs.rsc.org/en/content/articlelanding/2024/sc/d4sc00001a"
+    )
+    assert "https://pubs.rsc.org/en/content/articlepdf/2024/sc/d4sc00001a" == got
 
 
 @pytest.mark.parametrize("title", ["Security Verification", "Just a moment...", "请稍候…",

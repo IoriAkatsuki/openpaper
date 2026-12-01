@@ -507,7 +507,7 @@ class PaperFetcher:
         elif "link.springer.com" in hostname:
             return f"https://link.springer.com/content/pdf/{doi}.pdf"
         elif "pubs.rsc.org" in hostname:
-            pdf_url = resolved_url.replace("/articlelanding/", "/articlepdf/")
+            pdf_url = re.sub(r"/article(?:landing|html)/", "/articlepdf/", resolved_url)
             return pdf_url if pdf_url != resolved_url else None
         elif "elsevier.com" in hostname or "sciencedirect.com" in hostname:
             pii_match = re.search(r"pii/([A-Z0-9]+)", resolved_url)
@@ -835,6 +835,7 @@ class PaperFetcher:
         parsed = urlparse(article_url)
         host = parsed.netloc.lower()
         origin = f"{parsed.scheme}://{parsed.netloc}"
+        doi_suffix = doi.split("/", 1)[-1] if "/" in doi else doi
         if "sciencedirect" in host or "elsevier" in host:
             pii_match = re.search(r"pii/([A-Z0-9]+)", article_url)
             if not pii_match:
@@ -845,6 +846,20 @@ class PaperFetcher:
             return [f"{origin}/content/pdf/{doi}.pdf"]
         if "wiley" in host:
             return [f"{origin}/doi/pdfdirect/{doi}", f"{origin}/doi/pdf/{doi}"]
+        if "pubs.rsc.org" in host:
+            pdf_url = re.sub(r"/article(?:landing|html)/", "/articlepdf/", article_url)
+            return [pdf_url] if pdf_url != article_url else []
+        if "nature.com" in host:
+            return [f"{origin}/articles/{doi_suffix}.pdf"]
+        if "ieeexplore.ieee.org" in host:
+            ar_match = re.search(r"(?:/document/|arnumber=)(\d+)", article_url)
+            if not ar_match:
+                return []
+            return [f"{origin}/stampPDF/getPDF.jsp?tp=&arnumber={ar_match.group(1)}"]
+        if "tandfonline.com" in host:
+            return [f"{origin}/doi/pdf/{doi}?needAccess=true", f"{origin}/doi/pdf/{doi}"]
+        if "pubs.acs.org" in host:
+            return [f"{origin}/doi/pdf/{doi}"]
         return [f"{origin}/doi/pdf/{doi}"]
 
     def _try_carsi_pdf(self, doi: str, resolved_url: str, paper: Paper) -> Paper | None:
@@ -1182,28 +1197,33 @@ class PaperFetcher:
             # Wiley-specific: /doi/pdfdirect/ or /doi/epdf/
             if "/doi/pdfdirect/" in href or "/doi/epdf/" in href:
                 return self._resolve_url(href, base)
+            # RSC-specific: /articlepdf/
+            if "/articlepdf/" in href:
+                return self._resolve_url(href, base)
 
         # Strategy 3: Construct from known publisher URL patterns
         path = parsed.path
         if "pubs.acs.org" in hostname and "/doi/" in path and "/pdf/" not in path:
-            # /doi/10.1021/xxx → /doi/pdf/10.1021/xxx
-            doi_part = path.split("/doi/")[-1]
+            # /doi/(full|abs|epdf)?/10.1021/xxx → /doi/pdf/10.1021/xxx
+            doi_part = re.sub(r"^(?:full|abs|epdf)/", "", path.split("/doi/", 1)[-1])
             if doi_part:
                 return f"{base}/doi/pdf/{doi_part}"
 
         if "onlinelibrary.wiley.com" in hostname and "/doi/" in path and "/pdfdirect/" not in path:
-            doi_part = path.split("/doi/")[-1]
+            doi_part = re.sub(r"^(?:full|abs|epdf)/", "", path.split("/doi/", 1)[-1])
             if doi_part:
                 return f"{base}/doi/pdfdirect/{doi_part}"
 
-        if "pubs.rsc.org" in hostname and "/articlelanding/" in path:
-            return base_url.replace("/articlelanding/", "/articlepdf/")
+        if "pubs.rsc.org" in hostname:
+            pdf_url = re.sub(r"/article(?:landing|html)/", "/articlepdf/", base_url)
+            if pdf_url != base_url:
+                return pdf_url
 
         if "tandfonline.com" in hostname and "/doi/" in path and "/pdf/" not in path:
-            # /doi/full/10.xxx → /doi/pdf/10.xxx
-            doi_part = re.sub(r"/doi/(?:full|abs)/", "/doi/pdf/", path)
-            if doi_part != path:
-                return f"{base}{doi_part}"
+            # /doi/(full|abs|epdf)?/10.xxx → /doi/pdf/10.xxx
+            doi_part = re.sub(r"^(?:full|abs|epdf)/", "", path.split("/doi/", 1)[-1])
+            if doi_part:
+                return f"{base}/doi/pdf/{doi_part}"
 
         # Elsevier/ScienceDirect: /retrieve/pii/{PII} → /science/article/pii/{PII}/pdfft
         if ("elsevier.com" in hostname or "sciencedirect.com" in hostname):
