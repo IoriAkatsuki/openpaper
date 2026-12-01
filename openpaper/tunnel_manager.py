@@ -9,6 +9,7 @@ import logging
 import shlex
 import signal
 import subprocess
+import sys
 import threading
 import time
 from dataclasses import dataclass, field
@@ -48,7 +49,7 @@ def listen_port(proxy_url: str) -> int:
 
 def build_command(config, rules: TunnelRules) -> list[str]:
     """openenlink connect 命令行(不含 token)。"""
-    prefix = shlex.split(config.tunnel_command or "")
+    prefix = shlex.split(config.tunnel_command or "", posix=(sys.platform != "win32"))
     if not prefix:
         raise TunnelError("未配置 tunnel_command(openenlink 启动命令)")
     cmd = prefix + ["connect", "--gateway", f"{rules.host}:{rules.port}", "--user", rules.user,
@@ -68,8 +69,9 @@ def _die_with_parent() -> None:
 
 def spawn_child(cmd: list[str], token: str) -> subprocess.Popen:
     """启动子进程并经 stdin 交付 token 后关闭 stdin。"""
+    popen_kwargs = {"preexec_fn": _die_with_parent} if sys.platform.startswith("linux") else {}
     proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                            stderr=subprocess.STDOUT, text=True, preexec_fn=_die_with_parent)
+                            stderr=subprocess.STDOUT, text=True, **popen_kwargs)
     try:
         proc.stdin.write(token)
         proc.stdin.close()

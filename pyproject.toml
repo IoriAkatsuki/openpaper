@@ -18,6 +18,7 @@ dependencies = [
     "mcp[cli]>=1.0,<2",  # 2.x 移除 FastMCP
     "pycryptodome>=3.15.0",
     "PySocks>=1.7.1",  # 隧道模式: requests 走 socks5h:// 本地代理
+    "keyring>=25.0.0",
 ]
 
 [project.scripts]

@@ -1,6 +1,5 @@
 """隧道服务: 单实例锁、状态文件、后台启动/停止(供 `openpaper tunnel ...` 与 systemd 用户单元)。"""
 
-import fcntl
 import json
 import logging
 import os
@@ -47,18 +46,40 @@ def _try_lock():
     LOCK_FILE.parent.mkdir(parents=True, exist_ok=True)
     fh = open(LOCK_FILE, "a+")
     try:
-        fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError:
+        if sys.platform == "win32":
+            import msvcrt
+            fh.seek(0, os.SEEK_END)
+            if fh.tell() == 0:
+                fh.write("\0")
+                fh.flush()
+            fh.seek(0)
+            msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
         fh.close()
         return None
     return fh
+
+
+def _unlock(fh) -> None:
+    try:
+        if sys.platform == "win32":
+            import msvcrt
+            fh.seek(0)
+            msvcrt.locking(fh.fileno(), msvcrt.LK_UNLCK, 1)
+    except OSError:
+        pass
+    finally:
+        fh.close()
 
 
 def is_running() -> bool:
     fh = _try_lock()
     if fh is None:
         return True
-    fh.close()
+    _unlock(fh)
     return False
 
 
@@ -93,13 +114,18 @@ def run_forever(config: Config) -> int:
         return 1
     _setup_file_logging()
     sup = Supervisor(config, _rules_source(config), Deps(on_state=_write_state))
-    for sig in (signal.SIGTERM, signal.SIGINT):
-        signal.signal(sig, lambda *_: sup.stop())
+    for sig_name in ("SIGTERM", "SIGINT"):
+        sig = getattr(signal, sig_name, None)
+        if sig is not None:
+            try:
+                signal.signal(sig, lambda *_: sup.stop())
+            except (OSError, ValueError):
+                pass
     try:
         sup.run()
     finally:
         _write_state({"state": "stopped", "detail": "", "restarts": sup.restarts, "since": time.time()})
-        lock.close()
+        _unlock(lock)
     return 0
 
 
@@ -121,8 +147,16 @@ def start() -> str:
         return "started (systemd)" if res.returncode == 0 else f"systemctl failed: {res.stderr.strip()}"
     launcher = Path(sys.executable).with_name("openpaper")
     cmd = [str(launcher), "tunnel", "run"] if launcher.exists() else [sys.executable, "-m", "openpaper.cli", "tunnel", "run"]
+    popen_kwargs = {}
+    if sys.platform == "win32":
+        popen_kwargs["creationflags"] = (
+            getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200)
+            | getattr(subprocess, "DETACHED_PROCESS", 0x00000008)
+        )
+    else:
+        popen_kwargs["start_new_session"] = True
     subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                     stderr=subprocess.DEVNULL, start_new_session=True)
+                     stderr=subprocess.DEVNULL, **popen_kwargs)
     return "started (detached)"
 
 
@@ -134,7 +168,20 @@ def stop() -> str:
     pid = read_state().get("pid")
     if not is_running() or not pid:
         return "not running"
-    os.kill(int(pid), signal.SIGTERM)
+    try:
+        if sys.platform == "win32":
+            try:
+                res = subprocess.run(["taskkill", "/PID", str(int(pid)), "/T", "/F"],
+                                     capture_output=True)
+                ran_taskkill = True
+            except OSError:
+                ran_taskkill = False
+            if not ran_taskkill or res.returncode != 0:
+                os.kill(int(pid), signal.SIGTERM)
+        else:
+            os.kill(int(pid), signal.SIGTERM)
+    except (ProcessLookupError, OSError):
+        pass
     deadline = time.monotonic() + STOP_TIMEOUT_S
     while is_running() and time.monotonic() < deadline:
         time.sleep(STOP_POLL_S)

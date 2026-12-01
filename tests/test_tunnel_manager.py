@@ -1,10 +1,17 @@
 """隧道监管: 退避、命令行、重启与 token 失效处理(假进程, 不触网)。"""
 
+import importlib
+import io
+import signal
+import subprocess
+import sys
 import threading
+import types
 
 import pytest
 
 from openpaper import tunnel_manager as tm
+from openpaper import tunnel_service as ts
 from openpaper.config import Config
 from openpaper.tunnel import TunnelError, TunnelRules
 
@@ -143,3 +150,161 @@ def test_start_timeout_when_never_healthy():
     _, _, states = _run([proc], probe=lambda p: False, cycles=1)
     assert "start_timeout" == [s for s in states if s["state"] == "backoff"][0]["detail"]
     assert -15 == proc.code
+
+
+def test_build_command_windows_paths(monkeypatch):
+    monkeypatch.setattr(tm.sys, "platform", "win32")
+    cfg = Config(tunnel_enabled=True, tunnel_command=r"C:\tools\openenlink\openenlink.exe")
+    cmd = tm.build_command(cfg, RULES)
+    assert cmd[0] == r"C:\tools\openenlink\openenlink.exe"
+    assert cmd[1] == "connect"
+
+
+@pytest.mark.parametrize("platform,expect_preexec", [
+    ("linux", True),
+    ("darwin", False),
+    ("win32", False),
+])
+def test_spawn_child_preexec_fn_by_platform(monkeypatch, platform, expect_preexec):
+    captured = {}
+
+    class _DummyProc:
+        def __init__(self):
+            self.stdin = io.StringIO()
+
+    def fake_popen(cmd, **kwargs):
+        captured.update(kwargs)
+        return _DummyProc()
+
+    monkeypatch.setattr(tm.sys, "platform", platform)
+    monkeypatch.setattr(tm.subprocess, "Popen", fake_popen)
+    tm.spawn_child(["openenlink", "connect"], FAKE_TOKEN)
+    if expect_preexec:
+        assert captured.get("preexec_fn") is tm._die_with_parent
+    else:
+        assert "preexec_fn" not in captured
+
+
+def test_tunnel_service_importable_without_fcntl(monkeypatch):
+    monkeypatch.setitem(sys.modules, "fcntl", None)
+    reloaded = importlib.reload(ts)
+    assert hasattr(reloaded, "_try_lock")
+    monkeypatch.undo()
+    importlib.reload(ts)
+
+
+def test_tunnel_service_try_lock_win32(monkeypatch, tmp_path):
+    lock_file = tmp_path / "tunnel.lock"
+    calls = []
+    fake_msvcrt = types.SimpleNamespace(
+        LK_NBLCK=1,
+        LK_UNLCK=2,
+        locking=lambda fd, mode, nbytes: calls.append((fd, mode, nbytes)),
+    )
+    monkeypatch.setattr(ts, "LOCK_FILE", lock_file)
+    monkeypatch.setattr(ts.sys, "platform", "win32")
+    monkeypatch.setitem(sys.modules, "msvcrt", fake_msvcrt)
+
+    fh = ts._try_lock()
+    assert fh is not None
+    assert lock_file.stat().st_size >= 1
+    assert calls[0][1:] == (1, 1)
+
+    ts._unlock(fh)
+    assert calls[1][1:] == (2, 1)
+
+    def raise_locked(fd, mode, nbytes):
+        raise OSError("already locked")
+
+    fake_msvcrt.locking = raise_locked
+    assert ts._try_lock() is None
+    assert ts.is_running() is True
+
+
+def test_tunnel_service_try_lock_posix(monkeypatch, tmp_path):
+    lock_file = tmp_path / "tunnel.lock"
+    monkeypatch.setattr(ts, "LOCK_FILE", lock_file)
+    monkeypatch.setattr(ts.sys, "platform", "linux")
+
+    fh = ts._try_lock()
+    assert fh is not None
+    assert ts._try_lock() is None
+    ts._unlock(fh)
+    assert ts.is_running() is False
+
+
+@pytest.mark.parametrize("platform", ["win32", "linux"])
+def test_tunnel_service_start_detached_flags(monkeypatch, platform):
+    captured = {}
+
+    def fake_popen(cmd, **kwargs):
+        captured.update(kwargs)
+
+    monkeypatch.setattr(ts.sys, "platform", platform)
+    monkeypatch.setattr(ts, "is_running", lambda: False)
+    monkeypatch.setattr(ts, "_use_systemd", lambda: False)
+    monkeypatch.setattr(ts.subprocess, "Popen", fake_popen)
+
+    assert ts.start() == "started (detached)"
+    if platform == "win32":
+        expected_flags = (
+            getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200)
+            | getattr(subprocess, "DETACHED_PROCESS", 0x00000008)
+        )
+        assert captured.get("creationflags") == expected_flags
+        assert "start_new_session" not in captured
+    else:
+        assert captured.get("start_new_session") is True
+        assert "creationflags" not in captured
+
+
+def test_tunnel_service_stop_win32_taskkill_and_fallback(monkeypatch):
+    runs = []
+    kills = []
+    running_seq = iter([True, False])
+
+    monkeypatch.setattr(ts.sys, "platform", "win32")
+    monkeypatch.setattr(ts, "_use_systemd", lambda: False)
+    monkeypatch.setattr(ts, "read_state", lambda: {"pid": 4321})
+    monkeypatch.setattr(ts, "is_running", lambda: next(running_seq, False))
+    monkeypatch.setattr(
+        ts.subprocess,
+        "run",
+        lambda cmd, **kwargs: (runs.append(cmd), types.SimpleNamespace(returncode=0))[1],
+    )
+    monkeypatch.setattr(ts.os, "kill", lambda pid, sig: kills.append((pid, sig)))
+
+    assert ts.stop() == "stopped"
+    assert runs == [["taskkill", "/PID", "4321", "/T", "/F"]]
+    assert kills == []
+
+    # Fallback to os.kill when taskkill fails, and handle ProcessLookupError gracefully
+    running_seq2 = iter([True, False])
+    monkeypatch.setattr(ts, "is_running", lambda: next(running_seq2, False))
+    monkeypatch.setattr(
+        ts.subprocess,
+        "run",
+        lambda cmd, **kwargs: types.SimpleNamespace(returncode=1),
+    )
+
+    def raise_not_found(pid, sig):
+        kills.append((pid, sig))
+        raise ProcessLookupError
+
+    monkeypatch.setattr(ts.os, "kill", raise_not_found)
+    assert ts.stop() == "stopped"
+    assert kills == [(4321, signal.SIGTERM)]
+
+
+def test_tunnel_service_stop_posix_handles_process_lookup_error(monkeypatch):
+    running_seq = iter([True, False])
+    monkeypatch.setattr(ts.sys, "platform", "linux")
+    monkeypatch.setattr(ts, "_use_systemd", lambda: False)
+    monkeypatch.setattr(ts, "read_state", lambda: {"pid": 9999})
+    monkeypatch.setattr(ts, "is_running", lambda: next(running_seq, False))
+
+    def raise_not_found(pid, sig):
+        raise ProcessLookupError
+
+    monkeypatch.setattr(ts.os, "kill", raise_not_found)
+    assert ts.stop() == "stopped"

@@ -1,6 +1,7 @@
 """学校统一认证(CAS)无头自动登录。
 
-账号密码存于系统钥匙环(libsecret, 经 secret-tool), 不写入任何明文文件或日志。
+账号密码存于系统钥匙环(Linux 优先 secret-tool/libsecret 并回退 keyring,
+Windows 凭据管理器与 macOS 钥匙串使用 keyring), 不写入任何明文文件或日志。
 WebVPN 会话/统一认证票据过期时自动填表登录, 免去人工; 每次登录流程只尝试一次,
 失败(密码错误/出现验证码)即回报 needs_login, 避免反复尝试导致账号被锁。
 """
@@ -8,6 +9,7 @@ WebVPN 会话/统一认证票据过期时自动填表登录, 免去人工; 每�
 import logging
 import shutil
 import subprocess
+import sys
 
 logger = logging.getLogger(__name__)
 
@@ -36,8 +38,7 @@ def _attrs(school: str, kind: str, service: str = SERVICE) -> list[str]:
     return ["service", service, "school", school, "kind", kind]
 
 
-def save_credentials(school: str, username: str, password: str) -> bool:
-    """存入钥匙环; 成功返回 True。"""
+def _secret_save(school: str, username: str, password: str) -> bool:
     for kind, value in (("username", username), ("password", password)):
         out = _secret_cmd(["store", f"--label=openpaper {school} {kind}", *_attrs(school, kind)], stdin=value)
         if out is None:
@@ -45,16 +46,92 @@ def save_credentials(school: str, username: str, password: str) -> bool:
     return True
 
 
-def load_credentials(school: str) -> tuple[str, str] | None:
-    """从钥匙环读取 (username, password); 未保存或钥匙环不可用时返回 None。"""
-    if not school:
-        return None
+def _secret_load(school: str) -> tuple[str, str] | None:
     creds = _lookup(school, SERVICE)
     if creds is None:
         creds = _lookup(school, LEGACY_SERVICE)
         if creds is not None:
-            save_credentials(school, *creds)  # 迁移到新 service 名, 旧条目保留
+            _secret_save(school, *creds)  # 迁移到新 service 名, 旧条目保留
     return creds
+
+
+def _import_keyring():
+    try:
+        import keyring
+        return keyring
+    except ImportError:
+        logger.warning("keyring package is not installed")
+        return None
+
+
+def _keyring_service(school: str, service: str = SERVICE) -> str:
+    return f"{service}:{school}"
+
+
+def _keyring_save(school: str, username: str, password: str) -> bool:
+    kr = _import_keyring()
+    if kr is None:
+        return False
+    svc = _keyring_service(school, SERVICE)
+    try:
+        kr.set_password(svc, "username", username)
+        kr.set_password(svc, "password", password)
+    except Exception as e:
+        logger.warning("keyring save failed: %s", type(e).__name__)
+        return False
+    return True
+
+
+def _keyring_lookup(school: str, service: str) -> tuple[str, str] | None:
+    kr = _import_keyring()
+    if kr is None:
+        return None
+    svc = _keyring_service(school, service)
+    try:
+        user = kr.get_password(svc, "username")
+        pw = kr.get_password(svc, "password")
+    except Exception as e:
+        logger.warning("keyring lookup failed: %s", type(e).__name__)
+        return None
+    if not user or not pw:
+        return None
+    return user, pw
+
+
+def _keyring_load(school: str) -> tuple[str, str] | None:
+    creds = _keyring_lookup(school, SERVICE)
+    if creds is None:
+        creds = _keyring_lookup(school, LEGACY_SERVICE)
+        if creds is not None:
+            _keyring_save(school, *creds)  # 迁移到新 service 名, 旧条目保留
+    return creds
+
+
+def save_credentials(school: str, username: str, password: str) -> bool:
+    """存入钥匙环; 成功返回 True。"""
+    if not school:
+        return False
+    if sys.platform.startswith("linux"):
+        if _secret_save(school, username, password):
+            return True
+        if not shutil.which(SECRET_TOOL):
+            return _keyring_save(school, username, password)
+        return False
+    return _keyring_save(school, username, password)
+
+
+def load_credentials(school: str) -> tuple[str, str] | None:
+    """从钥匙环读取 (username, password); 未保存或钥匙环不可用时返回 None。"""
+    if not school:
+        return None
+    if sys.platform.startswith("linux"):
+        creds = _secret_load(school)
+        if creds is not None:
+            return creds
+        if not shutil.which(SECRET_TOOL):
+            return _keyring_load(school)
+        return None
+    return _keyring_load(school)
 
 
 def _lookup(school: str, service: str) -> tuple[str, str] | None:

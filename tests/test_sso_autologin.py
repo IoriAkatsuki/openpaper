@@ -1,6 +1,9 @@
 """统一认证自动登录: 钥匙环读写与表单填写(不触网, 不真正调用钥匙环)。"""
 
 import subprocess
+import sys
+
+import pytest
 
 from openpaper import sso_autologin
 from openpaper.sso_autologin import fill_cas_form, load_credentials, save_credentials
@@ -93,3 +96,74 @@ def test_load_credentials_falls_back_to_legacy_service_and_migrates(monkeypatch)
     monkeypatch.setattr(sa, "_secret_cmd", fake)
     assert ("student01", "pw") == sa.load_credentials("南京邮电大学")
     assert [("openpaper", "username", "student01"), ("openpaper", "password", "pw")] == saved
+
+
+class _FakeKeyring:
+    def __init__(self, initial=None, raise_on_set=False, raise_on_get=False):
+        self.store = dict(initial or {})
+        self.raise_on_set = raise_on_set
+        self.raise_on_get = raise_on_get
+
+    def set_password(self, service, key, value):
+        if self.raise_on_set:
+            raise RuntimeError("backend locked")
+        self.store[(service, key)] = value
+
+    def get_password(self, service, key):
+        if self.raise_on_get:
+            raise RuntimeError("backend unavailable")
+        return self.store.get((service, key))
+
+
+@pytest.mark.parametrize("platform", ["win32", "darwin"])
+def test_keyring_save_then_load_roundtrip(monkeypatch, platform):
+    monkeypatch.setattr(sso_autologin.sys, "platform", platform)
+    fake_kr = _FakeKeyring()
+    monkeypatch.setitem(sys.modules, "keyring", fake_kr)
+
+    assert True is save_credentials("南京邮电大学", "student01", "pw")
+    assert fake_kr.store == {
+        ("openpaper:南京邮电大学", "username"): "student01",
+        ("openpaper:南京邮电大学", "password"): "pw",
+    }
+    assert ("student01", "pw") == load_credentials("南京邮电大学")
+
+
+def test_keyring_legacy_migration(monkeypatch):
+    monkeypatch.setattr(sso_autologin.sys, "platform", "darwin")
+    fake_kr = _FakeKeyring({
+        ("vpnsci:南京邮电大学", "username"): "student01",
+        ("vpnsci:南京邮电大学", "password"): "pw",
+    })
+    monkeypatch.setitem(sys.modules, "keyring", fake_kr)
+
+    assert ("student01", "pw") == load_credentials("南京邮电大学")
+    assert fake_kr.store[("openpaper:南京邮电大学", "username")] == "student01"
+    assert fake_kr.store[("openpaper:南京邮电大学", "password")] == "pw"
+
+
+def test_keyring_errors_return_false_or_none(monkeypatch):
+    monkeypatch.setattr(sso_autologin.sys, "platform", "win32")
+    fake_kr = _FakeKeyring(raise_on_set=True, raise_on_get=True)
+    monkeypatch.setitem(sys.modules, "keyring", fake_kr)
+
+    assert False is save_credentials("南京邮电大学", "student01", "pw")
+    assert None is load_credentials("南京邮电大学")
+
+
+def test_keyring_missing_module_returns_false_or_none(monkeypatch):
+    monkeypatch.setattr(sso_autologin.sys, "platform", "win32")
+    monkeypatch.setitem(sys.modules, "keyring", None)
+
+    assert False is save_credentials("南京邮电大学", "student01", "pw")
+    assert None is load_credentials("南京邮电大学")
+
+
+def test_linux_falls_back_to_keyring_when_no_secret_tool(monkeypatch):
+    monkeypatch.setattr(sso_autologin.sys, "platform", "linux")
+    monkeypatch.setattr(sso_autologin.shutil, "which", lambda name: None)
+    fake_kr = _FakeKeyring()
+    monkeypatch.setitem(sys.modules, "keyring", fake_kr)
+
+    assert True is save_credentials("南京邮电大学", "student01", "pw")
+    assert ("student01", "pw") == load_credentials("南京邮电大学")
